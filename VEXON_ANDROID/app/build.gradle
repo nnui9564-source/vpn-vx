@@ -1,0 +1,64 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+// Injected by the GitHub workflow from repository secrets (never written in source):
+//   VEXON_API_KEY    = APP_API_KEY of the Render server
+//   VEXON_SERVER_URL = https://xxxx.onrender.com   (optional, default below)
+def apiKey    = System.getenv('VEXON_API_KEY') ?: ''
+def serverUrl = System.getenv('VEXON_SERVER_URL') ?: 'https://srfr-i8ft.onrender.com'
+
+android {
+    namespace 'com.vexon.vpn'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.vexon.vpn"
+        minSdk 24
+        targetSdk 33
+        versionCode 7
+        versionName "3.4"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+        buildConfigField "String", "SERVER_URL", "\"${serverUrl}\""
+        buildConfigField "String", "API_KEY", "\"${apiKey}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packagingOptions {
+        jniLibs { useLegacyPackaging = true }
+        resources { excludes += ['META-INF/versions/**', 'META-INF/MANIFEST.MF', 'META-INF/*.kotlin_module'] }
+    }
+    lint { abortOnError false }
+}
+
+dependencies {
+    // Xray-core (gomobile AAR) - downloaded by the workflow into app/libs
+    implementation files('libs/libv2ray.aar')
+    // SSH client (maintained JSch fork) for SSH / payload profiles
+    implementation 'com.github.mwiede:jsch:0.2.16'
+}
+
+// Downloads the Xray core (libv2ray.aar) automatically when it is missing, so ANY workflow can build this project.
+tasks.register('fetchXray') {
+    def out = file('libs/libv2ray.aar')
+    outputs.file(out)
+    doLast {
+        if (out.exists() && out.length() > 1000000) return
+        out.parentFile.mkdirs()
+        def api = new URL('https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest').openConnection()
+        api.setRequestProperty('User-Agent', 'vexon-build')
+        def tok = System.getenv('GITHUB_TOKEN') ?: System.getenv('GH_TOKEN')
+        if (tok) api.setRequestProperty('Authorization', 'Bearer ' + tok)
+        def rel = new JsonSlurper().parse(api.inputStream)
+        def asset = rel.assets.find { it.name.endsWith('.aar') }
+        if (asset == null) throw new GradleException('No .aar found in the Xray release')
+        println "Downloading ${asset.name} (${rel.tag_name})"
+        out.withOutputStream { o -> new URL(asset.browser_download_url).openStream().withStream { i -> o << i } }
+    }
+}
+preBuild.dependsOn 'fetchXray'

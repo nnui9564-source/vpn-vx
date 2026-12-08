@@ -1,0 +1,48 @@
+name: Build VEXON APK
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          unzip -o -q *.zip
+          ls -la VEXON_ANDROID
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+
+      - name: Download Xray core
+        working-directory: VEXON_ANDROID
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app/libs
+          gh release download -R 2dust/AndroidLibXrayLite --pattern '*.aar' --dir app/libs --clobber
+          f=$(ls app/libs/*.aar | head -n1)
+          if [ "$f" != "app/libs/libv2ray.aar" ]; then mv "$f" app/libs/libv2ray.aar; fi
+          ls -la app/libs
+
+      - name: Build debug APK
+        working-directory: VEXON_ANDROID
+        env:
+          VEXON_API_KEY: ${{ secrets.VEXON_API_KEY }}
+          VEXON_SERVER_URL: ${{ secrets.VEXON_SERVER_URL }}
+        run: gradle :app:assembleDebug --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VEXON-APK
+          path: VEXON_ANDROID/app/build/outputs/apk/debug/*.apk
